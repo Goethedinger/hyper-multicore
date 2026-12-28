@@ -27,6 +27,8 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from collections.abc import Iterator
+from types import ModuleType
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 from packaging.utils import canonicalize_name
@@ -122,7 +124,7 @@ def _source_identity(root: Path) -> dict:
 
 
 @contextmanager
-def identity_phase(timings, name):
+def identity_phase(timings: dict[str, float], name: str) -> Iterator[None]:
     """Diagnostic timings never enter artifact fingerprints."""
     started = time.monotonic()
     try:
@@ -146,7 +148,8 @@ def validate_build_python() -> None:
         raise ValueError(f"Native builds require Python {PYTHON_REQUIRES}; found {version}")
 
 
-def build_identity(root: Path, soc_list: str, *, source=None, timings=None, expected_versions=None) -> dict:
+def build_identity(root: Path, soc_list: str, *, source: dict | None = None,
+                   timings: dict | None = None, expected_versions: dict | None = None) -> dict:
     """Record the installed framework and actual build inputs without cache certification."""
     timings = {} if timings is None else timings
     validate_build_python()
@@ -177,7 +180,9 @@ def cann_identity(cann_root: Path) -> dict:
     }
 
 
-def identity_metadata(root, soc_list, torch, torch_version, pta_version, source):
+def identity_metadata(root: Path, soc_list: str, torch: ModuleType, torch_version: str,
+                      pta_version: str, source: dict) -> dict:
+    """Describe the source and framework versions used to produce a native payload."""
     return {
         "schema_version": 1,
         "component_version": COMPONENT_VERSION,
@@ -261,7 +266,10 @@ def _validate_vendor_resources(root: Path, soc_list: list[str], host_arch: str) 
     for soc in soc_list:
         indexes = [vendor / f"kernel/config/{soc}/binary_info_config.json"]
         required = [*host_libraries, vendor / f"config/{soc}/aic-{soc}-ops-info.json", *indexes]
-        for operator in _VENDOR_OPERATORS:
+        operators = _VENDOR_OPERATORS
+        if SOC_ARCHITECTURES[soc] == "arch22":
+            operators = (*operators, "hyper_mega_kda", "hyper_mega_kda_grad", "hyper_mega_kda_decode")
+        for operator in operators:
             index = vendor / f"kernel/config/{soc}/{operator}.json"
             required.append(index)
             indexes.append(index)
@@ -355,7 +363,7 @@ def main() -> None:
         validate_payload(args.output, json.loads((args.output / "build_info.json").read_text(encoding="utf-8")))
 
 
-def installed_packages():
+def installed_packages() -> list[dict[str, str]]:
     """Observe actual distributions for provenance, without enforcing a dependency lock."""
     return sorted([{"name": canonicalize_name(d.metadata["Name"]), "version": d.version}
                    for d in metadata.distributions() if d.metadata["Name"]], key=lambda p: (p["name"], p["version"]))
